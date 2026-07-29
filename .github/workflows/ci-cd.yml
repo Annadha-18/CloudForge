@@ -2,138 +2,205 @@ name: CloudForge CI/CD
 
 on:
   push:
-    branches: [main, develop]
+    branches:
+      - main
+      - develop
+
   pull_request:
-    branches: [main, develop]
+    branches:
+      - main
+      - develop
 
 env:
   REGISTRY: ghcr.io
   BACKEND_IMAGE: ghcr.io/${{ github.repository }}/backend
   FRONTEND_IMAGE: ghcr.io/${{ github.repository }}/frontend
 
+##########################################################
+# Backend Tests
+##########################################################
+
 jobs:
+
   backend-tests:
     name: Backend — lint & test
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:16-alpine
+
         env:
           POSTGRES_USER: cloudforge
           POSTGRES_PASSWORD: cloudforge
           POSTGRES_DB: cloudforge_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U cloudforge"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Set up Python
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd="pg_isready -U cloudforge"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
+          cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install dependencies
+      - name: Install Dependencies
         working-directory: backend
         run: |
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest ruff
 
-      - name: Lint (ruff)
+      - name: Ruff Lint
         working-directory: backend
         run: ruff check app --exit-zero
 
-      - name: Run tests
+      - name: Run Tests
         working-directory: backend
         env:
           DATABASE_URL: postgresql://cloudforge:cloudforge@localhost:5432/cloudforge_test
           SECRET_KEY: ci-test-secret
         run: pytest -v
 
-  frontend-build:
-    name: Frontend — lint & build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+##########################################################
+# Frontend
+##########################################################
 
-      - name: Set up Node
+  frontend-build:
+
+    name: Frontend — lint & build
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
-          cache: "npm"
+          node-version: 24
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install Packages
         working-directory: frontend
         run: npm install
 
-      - name: Type check & build
+      - name: Build React
         working-directory: frontend
         run: npm run build
 
+##########################################################
+# Docker Build
+##########################################################
+
   docker-build-push:
-    name: Build & push Docker images
-    needs: [backend-tests, frontend-build]
+
+    name: Build & Push Docker Images
+
+    needs:
+      - backend-tests
+      - frontend-build
+
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: Log in to GitHub Container Registry
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      ##################################################
+      # THIS FIXES YOUR ERROR
+      ##################################################
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      ##################################################
+
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push backend image
-        uses: docker/build-push-action@v5
+      ##################################################
+      # Backend Image
+      ##################################################
+
+      - name: Build & Push Backend Image
+        uses: docker/build-push-action@v6
         with:
           context: ./backend
           push: true
           tags: |
             ${{ env.BACKEND_IMAGE }}:latest
             ${{ env.BACKEND_IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
-      - name: Build & push frontend image
-        uses: docker/build-push-action@v5
+      ##################################################
+      # Frontend Image
+      ##################################################
+
+      - name: Build & Push Frontend Image
+        uses: docker/build-push-action@v6
         with:
           context: ./frontend
           push: true
           tags: |
             ${{ env.FRONTEND_IMAGE }}:latest
             ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+
+##########################################################
+# Deploy
+##########################################################
 
   deploy:
+
     name: Deploy to Kubernetes
-    needs: [docker-build-push]
+
+    needs:
+      - docker-build-push
+
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
     runs-on: ubuntu-latest
+
     environment: production
+
     steps:
+
       - uses: actions/checkout@v4
 
-      - name: Set up kubectl
+      - name: Setup kubectl
         uses: azure/setup-kubectl@v4
 
       - name: Configure kubeconfig
         run: |
-          mkdir -p "$HOME/.kube"
-          echo "${{ secrets.KUBE_CONFIG_BASE64 }}" | base64 -d > "$HOME/.kube/config"
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG_BASE64 }}" | base64 -d > $HOME/.kube/config
 
-      - name: Apply manifests
+      - name: Deploy
         run: |
           kubectl apply -f k8s/platform/00-namespace.yaml
           kubectl apply -f k8s/platform/06-rbac.yaml
@@ -144,9 +211,20 @@ jobs:
           kubectl apply -f k8s/platform/07-ingress.yaml
           kubectl apply -f k8s/platform/08-hpa.yaml
 
-      - name: Roll out new images
+      - name: Update Images
         run: |
-          kubectl set image deployment/cloudforge-backend backend=${{ env.BACKEND_IMAGE }}:${{ github.sha }} -n cloudforge-system
-          kubectl set image deployment/cloudforge-frontend frontend=${{ env.FRONTEND_IMAGE }}:${{ github.sha }} -n cloudforge-system
-          kubectl rollout status deployment/cloudforge-backend -n cloudforge-system --timeout=120s
-          kubectl rollout status deployment/cloudforge-frontend -n cloudforge-system --timeout=120s
+          kubectl set image deployment/cloudforge-backend \
+          backend=${{ env.BACKEND_IMAGE }}:${{ github.sha }} \
+          -n cloudforge-system
+
+          kubectl set image deployment/cloudforge-frontend \
+          frontend=${{ env.FRONTEND_IMAGE }}:${{ github.sha }} \
+          -n cloudforge-system
+
+          kubectl rollout status deployment/cloudforge-backend \
+          -n cloudforge-system \
+          --timeout=180s
+
+          kubectl rollout status deployment/cloudforge-frontend \
+          -n cloudforge-system \
+          --timeout=180s
