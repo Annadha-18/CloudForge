@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cloudforge-ingress
+  namespace: cloudforge-system
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: cloudforge.local
+      http:
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: cloudforge-backend, port: { number: 8000 } }
+          - path: /(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service: { name: cloudforge-frontend, port: { number: 80 } }

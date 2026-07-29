@@ -1,0 +1,20 @@
+# Optional autoscaler for a user application deployment. Apply manually or
+# extend app/services/k8s_service.py to create one of these per deployment
+# if "auto-scale" is enabled from the dashboard.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: "${APP_NAME}-${VERSION}-hpa"
+  namespace: cloudforge-apps
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: "${APP_NAME}-${VERSION}"
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 75 }

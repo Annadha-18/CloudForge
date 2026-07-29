@@ -1,0 +1,56 @@
+# Grants the backend permission to manage Deployments/Services/Pods inside
+# the cloudforge-apps namespace only — least privilege for user workloads.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloudforge-backend
+  namespace: cloudforge-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloudforge-app-manager
+  namespace: cloudforge-apps
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloudforge-backend-binding
+  namespace: cloudforge-apps
+subjects:
+  - kind: ServiceAccount
+    name: cloudforge-backend
+    namespace: cloudforge-system
+roleRef:
+  kind: Role
+  name: cloudforge-app-manager
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cloudforge-cluster-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cloudforge-backend-cluster-binding
+subjects:
+  - kind: ServiceAccount
+    name: cloudforge-backend
+    namespace: cloudforge-system
+roleRef:
+  kind: ClusterRole
+  name: cloudforge-cluster-reader
+  apiGroup: rbac.authorization.k8s.io

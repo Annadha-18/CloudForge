@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudforge-backend
+  namespace: cloudforge-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: cloudforge-backend }
+  template:
+    metadata:
+      labels: { app: cloudforge-backend }
+    spec:
+      # NOTE: the backend needs to talk to the Docker daemon and the cluster
+      # control plane to build images and manage deployments. In-cluster this
+      # requires a ServiceAccount with RBAC (see 06-rbac.yaml) and either a
+      # mounted host Docker socket (dev/demo) or a rootless builder like
+      # Kaniko/Buildkit (recommended for production clusters).
+      serviceAccountName: cloudforge-backend
+      containers:
+        - name: backend
+          image: cloudforge/backend:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - secretRef: { name: cloudforge-secrets }
+          env:
+            - name: KUBE_NAMESPACE
+              value: cloudforge-apps
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1", memory: "1Gi" }
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudforge-backend
+  namespace: cloudforge-system
+spec:
+  selector: { app: cloudforge-backend }
+  ports: [{ port: 8000, targetPort: 8000 }]

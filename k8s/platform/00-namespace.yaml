@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudforge-system
+  labels:
+    app.kubernetes.io/part-of: cloudforge
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudforge-apps
+  labels:
+    app.kubernetes.io/part-of: cloudforge
+    app.kubernetes.io/managed-by: cloudforge
